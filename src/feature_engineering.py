@@ -201,7 +201,7 @@ def build_entry_features(clean_df: pd.DataFrame) -> pd.DataFrame:
     document_dt = pd.to_datetime(entry_df["Document_Date"], format="%Y-%m-%d")
     entry_time_dt = pd.to_datetime(entry_df["Entry_Time"], format="%H:%M:%S")
 
-    entry_df["posting_day_of_week"] = posting_dt.dt.dayofweek.astype("int64")
+    entry_df["posting_day_of_week"] = posting_dt.dt.day_of_week.astype("int64")
     entry_df["is_weekend"] = (entry_df["posting_day_of_week"] >= 5).astype("int64")
     entry_df["entry_hour"] = entry_time_dt.dt.hour.astype("int64")
     entry_df["is_off_hours"] = (
