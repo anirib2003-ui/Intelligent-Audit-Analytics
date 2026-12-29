@@ -1,0 +1,24 @@
+# Environnement virtuel Python
+.venv/
+venv/
+
+# Caches Python, Jupyter et pytest
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Donnees brutes et traitees (seule la structure .gitkeep est versionnee)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# Modeles entraines
+models/*
+!models/.gitkeep
+
+# Fichiers systeme et IDE
+.DS_Store
+Thumbs.db
+.vscode/
