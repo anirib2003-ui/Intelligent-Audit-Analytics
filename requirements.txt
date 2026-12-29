@@ -7,3 +7,5 @@ joblib
 jupyter
 ipykernel
 pytest
+streamlit
+plotly
