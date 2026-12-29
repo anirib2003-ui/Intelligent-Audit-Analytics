@@ -1,12 +1,12 @@
 """Tableau de bord interactif Streamlit — Intelligent-Audit-Analytics.
 
-Interface operationnelle d'aide a la priorisation de revue d'audit interne
-(PCGM / CGNC) construite exclusivement sur les sorties non supervisees :
+Interface opérationnelle d'aide à la priorisation de revue d'audit interne
+(PCGM / CGNC) construite exclusivement sur les sorties non supervisées :
   - data/processed/audit_risk_scores.csv
   - data/processed/journal_entries_clean.csv
 
-Regle anti-Data Leakage :
-  - Ne charge jamais synthetic_eval_labels.csv.
+Règle anti-Data Leakage :
+  - Ne charge jamais le fichier séparé des labels d'évaluation.
   - Les figures d'evaluation hors ligne (reports/figures/*.png) sont uniquement
     proposees en lecture optionnelle dans l'onglet Gouvernance.
 
@@ -26,7 +26,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-# Garantie d'import du package `src` quel que soit le repertoire de lancement
+# Garantie d'import du package `src` quel que soit le répertoire de lancement
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -45,6 +45,7 @@ from src.risk_scoring import (
 FORBIDDEN_LABEL_COLUMNS: frozenset[str] = frozenset(
     {"Scenario_Label", "Is_Injected_Flag"}
 )
+# Valeurs techniques exactes présentes dans audit_risk_scores.csv
 LEVEL_ORDER: list[str] = ["CRITIQUE", "ELEVE", "MODERE", "FAIBLE"]
 LEVEL_COLORS: dict[str, str] = {
     "CRITIQUE": "#B91C1C",
@@ -89,7 +90,7 @@ CLEAN_STRING_COLS: dict[str, str] = {
 
 
 def _stretch_kwargs(func: Any) -> dict[str, Any]:
-    """Compatibilite propre width='stretch' / use_container_width selon Streamlit."""
+    """Compatibilité propre width='stretch' / use_container_width selon Streamlit."""
     params = inspect.signature(func).parameters
     if "width" in params:
         if "use_container_width" not in params or isinstance(
@@ -99,16 +100,49 @@ def _stretch_kwargs(func: Any) -> dict[str, Any]:
     return {"use_container_width": True}
 
 
+def _format_space_float(value: Any) -> str:
+    """Formate un nombre avec espace comme séparateur des milliers (2 décimales)."""
+    if pd.isna(value):
+        return ""
+    return f"{float(value):,.2f}".replace(",", " ")
+
+
+def _format_mad(value: float) -> str:
+    """Formate un montant en dirhams marocains."""
+    return f"{_format_space_float(value)} MAD"
+
+
+def _sanitize_csv_value(value: Any) -> Any:
+    """Neutralise les cellules texte susceptibles d'etre interpretees comme formules Excel."""
+    if isinstance(value, (bool, np.bool_, int, np.integer, float, np.floating)):
+        return value
+    if not isinstance(value, str):
+        return value
+    stripped = value.lstrip(" \t\r")
+    if stripped.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
+def _prepare_csv_export(df: pd.DataFrame, columns: list[str]) -> bytes:
+    """Prepare un export CSV Excel avec cellules texte neutralisees."""
+    export_df = df.loc[:, columns].copy()
+    for col in export_df.columns:
+        if not pd.api.types.is_numeric_dtype(export_df[col]):
+            export_df[col] = export_df[col].map(_sanitize_csv_value)
+    return export_df.to_csv(index=False).encode("utf-8-sig")
+
+
 @st.cache_data(show_spinner=False)
 def load_scored_entries(path: Path = SCORED_ENTRIES_FILE) -> pd.DataFrame:
-    """Charge la file de priorisation en verifiant l'absence de fuite de labels."""
+    """Charge la file de priorisation en vérifiant l'absence de fuite de labels."""
     df = pd.read_csv(
         path, dtype=SCORED_STRING_COLS, keep_default_na=False, encoding="utf-8"
     )
     leakage = sorted(FORBIDDEN_LABEL_COLUMNS.intersection(df.columns))
     if leakage:
         raise ValueError(
-            f"Colonnes de labels interdites detectees dans audit_risk_scores : {leakage}"
+            f"Colonnes de labels interdites détectées dans audit_risk_scores : {leakage}"
         )
 
     num_cols = (
@@ -139,14 +173,14 @@ def load_scored_entries(path: Path = SCORED_ENTRIES_FILE) -> pd.DataFrame:
 
 @st.cache_data(show_spinner=False)
 def load_clean_journal(path: Path = CLEAN_JOURNAL_FILE) -> pd.DataFrame:
-    """Charge le journal valide pour afficher le detail Debit/Credit PCGM."""
+    """Charge le journal validé pour afficher le détail Débit/Crédit PCGM."""
     df = pd.read_csv(
         path, dtype=CLEAN_STRING_COLS, keep_default_na=False, encoding="utf-8"
     )
     leakage = sorted(FORBIDDEN_LABEL_COLUMNS.intersection(df.columns))
     if leakage:
         raise ValueError(
-            f"Colonnes de labels interdites detectees dans journal_entries_clean : {leakage}"
+            f"Colonnes de labels interdites détectées dans journal_entries_clean : {leakage}"
         )
     for col in ("Line_ID", "Account_Class", "Is_Manual", "Reversal_Flag"):
         df[col] = pd.to_numeric(df[col]).astype("int64")
@@ -156,7 +190,7 @@ def load_clean_journal(path: Path = CLEAN_JOURNAL_FILE) -> pd.DataFrame:
 
 
 def _extract_unique_reason_codes(series: pd.Series) -> list[str]:
-    """Extrait tous les Reason Codes distincts presents dans le dataset."""
+    """Extrait tous les Reason Codes distincts présents dans le dataset."""
     codes: set[str] = set()
     for cell in series:
         if not cell or cell == "AUCUNE_REGLE":
@@ -168,7 +202,7 @@ def _extract_unique_reason_codes(series: pd.Series) -> list[str]:
 
 
 def _count_reason_codes(df: pd.DataFrame) -> pd.DataFrame:
-    """Compte les occurrences de chaque Reason Code dans le perimetre filtre."""
+    """Compte les occurrences de chaque Reason Code dans le périmètre filtré."""
     counts: dict[str, int] = {}
     for cell in df["reason_codes"]:
         if not cell or cell == "AUCUNE_REGLE":
@@ -190,17 +224,12 @@ def _count_reason_codes(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def _format_mad(value: float) -> str:
-    """Formate un montant en dirhams marocains (espace comme separateur)."""
-    return f"{value:,.2f} MAD".replace(",", " ")
-
-
 def _render_missing_data_guide() -> None:
-    st.error("Les fichiers de donnees traites sont introuvables en local.")
+    st.error("Les fichiers de données traités sont introuvables en local.")
     st.markdown(
         """
         Les fichiers `data/raw/*` et `data/processed/*` sont exclus de Git (`.gitignore`).
-        Executez d'abord le pipeline dans votre terminal depuis la racine du projet :
+        Exécutez d'abord le pipeline dans votre terminal depuis la racine du projet :
 
         ```powershell
         python -m src.generate_data
@@ -214,11 +243,11 @@ def _render_missing_data_guide() -> None:
 
 
 def _apply_sidebar_filters(df: pd.DataFrame) -> pd.DataFrame:
-    """Construit la barre laterale de filtres et retourne le sous-ensemble."""
+    """Construit la barre latérale de filtres et retourne le sous-ensemble."""
     st.sidebar.header("Filtres d'audit")
 
     selected_levels = st.sidebar.multiselect(
-        "Niveau de priorite",
+        "Niveau de priorité",
         options=LEVEL_ORDER,
         default=LEVEL_ORDER,
     )
@@ -230,7 +259,7 @@ def _apply_sidebar_filters(df: pd.DataFrame) -> pd.DataFrame:
     )
     period_options = sorted(df["Fiscal_Period"].unique().tolist())
     selected_periods = st.sidebar.multiselect(
-        "Periode fiscale",
+        "Période fiscale",
         options=period_options,
         default=period_options,
     )
@@ -260,8 +289,8 @@ def _apply_sidebar_filters(df: pd.DataFrame) -> pd.DataFrame:
 
     st.sidebar.markdown("---")
     st.sidebar.caption(
-        "Prototype pedagogique (donnees 100% synthetiques, conformite PCGM/CGNC). "
-        "Un score eleve signale une atypie a verifier — jamais une preuve de fraude."
+        "Prototype pédagogique (données 100% synthétiques, conformité PCGM/CGNC). "
+        "Un score élevé signale une atypie à vérifier — jamais une preuve de fraude."
     )
 
     mask = (
@@ -280,13 +309,15 @@ def _apply_sidebar_filters(df: pd.DataFrame) -> pd.DataFrame:
         )
         mask &= code_mask
 
-    return df.loc[mask].sort_values(
-        by=["priority_rank"], ascending=True
-    ).reset_index(drop=True)
+    return (
+        df.loc[mask]
+        .sort_values(by=["priority_rank"], ascending=True)
+        .reset_index(drop=True)
+    )
 
 
 def _render_kpis(filtered_df: pd.DataFrame, total_entries: int) -> None:
-    """Affiche le bandeau de KPIs operationnels."""
+    """Affiche le bandeau de KPIs opérationnels."""
     n_filt = len(filtered_df)
     n_crit = int((filtered_df["risk_level"] == "CRITIQUE").sum())
     n_high = int((filtered_df["risk_level"] == "ELEVE").sum())
@@ -298,18 +329,21 @@ def _render_kpis(filtered_df: pd.DataFrame, total_entries: int) -> None:
     )
 
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Ecritures affichees", f"{n_filt:,} / {total_entries:,}".replace(",", " "))
+    c1.metric(
+        "Écritures affichées",
+        f"{n_filt:,} / {total_entries:,}".replace(",", " "),
+    )
     c2.metric("CRITIQUE (>= 70)", f"{n_crit}")
-    c3.metric("ELEVE (50 - 69.99)", f"{n_high}")
+    c3.metric("ÉLEVÉ (50 - 69.99)", f"{n_high}")
     c4.metric("Score moyen", f"{avg_score:.2f} / 100")
-    c5.metric("Montant CRITIQUE+ELEVE", _format_mad(exposed_amount))
+    c5.metric("Montant CRITIQUE+ÉLEVÉ", _format_mad(exposed_amount))
 
 
 def _render_priority_tab(
     filtered_df: pd.DataFrame, clean_df: pd.DataFrame
 ) -> None:
-    """Onglet 1 : File de revue triee, export CSV et drill-down Debit/Credit."""
-    st.subheader("File de priorisation des ecritures")
+    """Onglet 1 : File de revue triée, export CSV et drill-down Débit/Crédit."""
+    st.subheader("File de priorisation des écritures")
 
     display_cols = [
         "priority_rank",
@@ -339,9 +373,9 @@ def _render_priority_tab(
 
     top_row_left, top_row_right = st.columns([3, 1])
     top_row_left.caption(
-        "Triee par ordre de priorite decroissant (score hybride, nombre de regles, montant)."
+        "Triée par ordre de priorité décroissant (score hybride, nombre de règles, montant)."
     )
-    csv_bytes = filtered_df[export_cols].to_csv(index=False).encode("utf-8-sig")
+    csv_bytes = _prepare_csv_export(filtered_df, export_cols)
     top_row_right.download_button(
         label="Exporter CSV (Excel)",
         data=csv_bytes,
@@ -349,24 +383,36 @@ def _render_priority_tab(
         mime="text/csv",
     )
 
+    styled_queue = filtered_df[display_cols].style.format(
+        {
+            "total_amount": _format_space_float,
+            "risk_score": "{:.2f}",
+            "ml_component": "{:.2f}",
+            "rule_component": "{:.2f}",
+        }
+    )
     st.dataframe(
-        filtered_df[display_cols],
+        styled_queue,
         hide_index=True,
         column_config={
             "priority_rank": st.column_config.NumberColumn("Rang", format="%d"),
-            "total_amount": st.column_config.NumberColumn("Montant (MAD)", format="%.2f"),
-            "risk_score": st.column_config.NumberColumn("Risk Score", format="%.2f"),
-            "ml_component": st.column_config.NumberColumn("ML (max 45)", format="%.2f"),
-            "rule_component": st.column_config.NumberColumn("Regles (max 55)", format="%.2f"),
+            "total_amount": "Montant (MAD)",
+            "risk_score": "Risk Score",
+            "ml_component": "ML (max 45)",
+            "rule_component": "Règles (max 55)",
             "cluster_id": st.column_config.NumberColumn("Cluster", format="%d"),
+            "reason_codes": st.column_config.TextColumn("Reason Codes", width="large"),
+            "recommended_action": st.column_config.TextColumn(
+                "Action recommandée", width="large"
+            ),
         },
         **_stretch_kwargs(st.dataframe),
     )
 
-    st.markdown("### Inspection detaillee d'une ecriture (`Drill-down` PCGM)")
+    st.markdown("### Inspection détaillée d'une écriture — Drill-down PCGM")
     entry_options = filtered_df["Entry_ID"].tolist()
     selected_entry_id = st.selectbox(
-        "Selectionnez un Entry_ID a inspecter",
+        "Sélectionnez un Entry_ID à inspecter",
         options=entry_options,
         index=0,
     )
@@ -375,69 +421,81 @@ def _render_priority_tab(
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Risk Score", f"{float(row['risk_score']):.2f} ({row['risk_level']})")
     m2.metric("Contribution ML", f"{float(row['ml_component']):.2f} / 45")
-    m3.metric("Contribution Regles", f"{float(row['rule_component']):.2f} / 55")
-    m4.metric("Montant ecriture", _format_mad(float(row["total_amount"])))
+    m3.metric("Contribution Règles", f"{float(row['rule_component']):.2f} / 55")
+    m4.metric("Montant écriture", _format_mad(float(row["total_amount"])))
 
     left_info, right_info = st.columns(2)
     with left_info:
+        tiers_txt = (
+            row["Counterparty_ID"]
+            if row["Counterparty_ID"]
+            else "(aucun tiers — paie centralisée)"
+        )
+        manuel_txt = "Oui" if int(row["is_manual"]) == 1 else "Non"
         st.markdown(
             f"""
-            **Metadonnees de saisie**
-            * **Date comptable / piece :** `{row['Posting_Date']}` / `{row['Document_Date']}` (ecart : `{int(row['posting_lag_days'])} j`)
-            * **Heure / Journal :** `{row['Entry_Time']}` | `{row['Journal_Code']}` | Manuel : `{"Oui" if int(row['is_manual']) == 1 else "Non"}`
-            * **Utilisateur / Tiers :** `{row['User_ID']}` | `{row['Counterparty_ID'] if row['Counterparty_ID'] else "(aucun tiers — paie centralisee)"}`
+            **Métadonnées de saisie**
+            * **Date comptable / pièce :** `{row['Posting_Date']}` / `{row['Document_Date']}` (écart : `{int(row['posting_lag_days'])} j`)
+            * **Heure / Journal :** `{row['Entry_Time']}` | `{row['Journal_Code']}` | Manuel : `{manuel_txt}`
+            * **Utilisateur / Tiers :** `{row['User_ID']}` | `{tiers_txt}`
             * **Signature comptable :** `{row['Account_Pair_Signature']}` (Cluster `{int(row['cluster_id'])}`)
-            * **Libelle :** {row['Description']}
+            * **Libellé :** {row['Description']}
             """
         )
     with right_info:
         st.markdown(
             f"""
-            **Explicabilite & action d'audit**
+            **Explicabilité & action d'audit**
             * **Reason Codes :** `{row['reason_codes']}`
-            * **Details regles :** {row['reason_details']}
+            * **Détails règles :** {row['reason_details']}
             * **Score Isolation Forest :** `{float(row['iso_anomaly_score']):.2f} / 100` (`top_z_drivers` : `{row['top_z_drivers']}`)
-            * **Action recommandee :** {row['recommended_action']}
+            * **Action recommandée :** {row['recommended_action']}
             """
         )
 
-    lines_df = clean_df.loc[clean_df["Entry_ID"] == selected_entry_id].sort_values("Line_ID")
+    lines_df = (
+        clean_df.loc[clean_df["Entry_ID"] == selected_entry_id]
+        .sort_values("Line_ID")
+        .reset_index(drop=True)
+    )
     total_debit = float(lines_df["Debit"].sum())
     total_credit = float(lines_df["Credit"].sum())
     balance_diff = abs(total_debit - total_credit)
 
     st.caption(
-        f"Detail des lignes du livre journal ({len(lines_df)} lignes) — "
-        f"Total Debit : {_format_mad(total_debit)} | "
-        f"Total Credit : {_format_mad(total_credit)} | "
-        f"Ecart partie double : {balance_diff:.4f} MAD"
+        f"Détail des lignes du livre journal ({len(lines_df)} lignes) — "
+        f"Total Débit : {_format_mad(total_debit)} | "
+        f"Total Crédit : {_format_mad(total_credit)} | "
+        f"Écart partie double : {balance_diff:.4f} MAD"
+    )
+    lines_cols = [
+        "Line_ID",
+        "Account_Code",
+        "Account_Class",
+        "Account_Label",
+        "Debit",
+        "Credit",
+        "Counterparty_ID",
+        "Description",
+    ]
+    styled_lines = lines_df[lines_cols].style.format(
+        {"Debit": _format_space_float, "Credit": _format_space_float}
     )
     st.dataframe(
-        lines_df[
-            [
-                "Line_ID",
-                "Account_Code",
-                "Account_Class",
-                "Account_Label",
-                "Debit",
-                "Credit",
-                "Counterparty_ID",
-                "Description",
-            ]
-        ],
+        styled_lines,
         hide_index=True,
         column_config={
             "Line_ID": st.column_config.NumberColumn("Ligne", format="%d"),
             "Account_Class": st.column_config.NumberColumn("Classe", format="%d"),
-            "Debit": st.column_config.NumberColumn("Debit (MAD)", format="%.2f"),
-            "Credit": st.column_config.NumberColumn("Credit (MAD)", format="%.2f"),
+            "Debit": "Débit (MAD)",
+            "Credit": "Crédit (MAD)",
         },
         **_stretch_kwargs(st.dataframe),
     )
 
 
 def _render_analytics_tab(filtered_df: pd.DataFrame) -> None:
-    """Onglet 2 : Distribution, complementarite ML vs Regles et Reason Codes."""
+    """Onglet 2 : Distribution, complémentarité ML vs Règles et Reason Codes."""
     col1, col2 = st.columns(2)
 
     with col1:
@@ -449,7 +507,7 @@ def _render_analytics_tab(filtered_df: pd.DataFrame) -> None:
             nbins=30,
             category_orders={"risk_level": LEVEL_ORDER},
             color_discrete_map=LEVEL_COLORS,
-            labels={"risk_score": "Risk Score (0 - 100)", "count": "Ecritures"},
+            labels={"risk_score": "Risk Score (0 - 100)", "count": "Écritures"},
         )
         for thresh, color, label in (
             (MODERATE_THRESHOLD, "#CA8A04", "35"),
@@ -467,7 +525,7 @@ def _render_analytics_tab(filtered_df: pd.DataFrame) -> None:
         st.plotly_chart(fig_hist, **_stretch_kwargs(st.plotly_chart))
 
     with col2:
-        st.subheader("Complementarite ML vs Regles metier")
+        st.subheader("Complémentarité ML vs Règles métier")
         fig_scatter = px.scatter(
             filtered_df,
             x="iso_anomaly_score",
@@ -488,7 +546,7 @@ def _render_analytics_tab(filtered_df: pd.DataFrame) -> None:
             },
             labels={
                 "iso_anomaly_score": "Score Isolation Forest (0 - 100)",
-                "rule_component": f"Score Regles plafonne (0 - {int(MAX_RULE_POINTS)})",
+                "rule_component": f"Score Règles plafonné (0 - {int(MAX_RULE_POINTS)})",
             },
         )
         fig_scatter.update_layout(height=380, legend_title_text="Niveau")
@@ -497,10 +555,10 @@ def _render_analytics_tab(filtered_df: pd.DataFrame) -> None:
     col3, col4 = st.columns(2)
 
     with col3:
-        st.subheader("Frequence des Reason Codes")
+        st.subheader("Fréquence des Reason Codes")
         rc_df = _count_reason_codes(filtered_df)
         if rc_df.empty:
-            st.info("Aucun Reason Code declenche dans le perimetre filtre.")
+            st.info("Aucun Reason Code déclenché dans le périmètre filtré.")
         else:
             fig_rc = px.bar(
                 rc_df.sort_values("count", ascending=True),
@@ -508,14 +566,14 @@ def _render_analytics_tab(filtered_df: pd.DataFrame) -> None:
                 y="reason_code",
                 orientation="h",
                 hover_data={"description": True},
-                labels={"count": "Ecritures touchees", "reason_code": ""},
+                labels={"count": "Écritures touchées", "reason_code": ""},
                 color_discrete_sequence=["#1D4ED8"],
             )
             fig_rc.update_layout(height=380)
             st.plotly_chart(fig_rc, **_stretch_kwargs(st.plotly_chart))
 
     with col4:
-        st.subheader("Repartition des priorites par journal")
+        st.subheader("Répartition des priorités par journal")
         j_df = (
             filtered_df.groupby(["Journal_Code", "risk_level"], as_index=False)
             .size()
@@ -528,15 +586,15 @@ def _render_analytics_tab(filtered_df: pd.DataFrame) -> None:
             color="risk_level",
             category_orders={"risk_level": LEVEL_ORDER},
             color_discrete_map=LEVEL_COLORS,
-            labels={"Journal_Code": "Journal", "n_entries": "Nombre d'ecritures"},
+            labels={"Journal_Code": "Journal", "n_entries": "Nombre d'écritures"},
         )
         fig_j.update_layout(barmode="stack", height=380, legend_title_text="Niveau")
         st.plotly_chart(fig_j, **_stretch_kwargs(st.plotly_chart))
 
 
 def _render_clusters_tab(filtered_df: pd.DataFrame) -> None:
-    """Onglet 3 : Profils K-Means, evolution mensuelle et activite utilisateurs."""
-    st.subheader("Profils des clusters K-Means (perimetre filtre)")
+    """Onglet 3 : Profils K-Means, évolution mensuelle et activité utilisateurs."""
+    st.subheader("Profils des clusters K-Means (périmètre filtré)")
 
     cluster_df = (
         filtered_df.groupby("cluster_id", as_index=False)
@@ -552,31 +610,41 @@ def _render_clusters_tab(filtered_df: pd.DataFrame) -> None:
             ),
         )
         .sort_values("mean_risk_score", ascending=False)
+        .reset_index(drop=True)
     )
-    cluster_df["share_pct"] = (cluster_df["n_entries"] / len(filtered_df) * 100.0).round(2)
+    cluster_df["share_pct"] = (
+        cluster_df["n_entries"] / len(filtered_df) * 100.0
+    ).round(2)
 
+    cluster_cols = [
+        "cluster_id",
+        "n_entries",
+        "share_pct",
+        "dominant_journal",
+        "median_amount_mad",
+        "mean_iso_score",
+        "mean_risk_score",
+        "n_crit_high",
+    ]
+    styled_clusters = cluster_df[cluster_cols].style.format(
+        {
+            "share_pct": "{:.2f}",
+            "median_amount_mad": _format_space_float,
+            "mean_iso_score": "{:.2f}",
+            "mean_risk_score": "{:.2f}",
+        }
+    )
     st.dataframe(
-        cluster_df[
-            [
-                "cluster_id",
-                "n_entries",
-                "share_pct",
-                "dominant_journal",
-                "median_amount_mad",
-                "mean_iso_score",
-                "mean_risk_score",
-                "n_crit_high",
-            ]
-        ],
+        styled_clusters,
         hide_index=True,
         column_config={
             "cluster_id": st.column_config.NumberColumn("Cluster", format="%d"),
             "n_entries": st.column_config.NumberColumn("Effectif", format="%d"),
-            "share_pct": st.column_config.NumberColumn("Part (%)", format="%.2f"),
-            "median_amount_mad": st.column_config.NumberColumn("Mediane (MAD)", format="%.2f"),
-            "mean_iso_score": st.column_config.NumberColumn("ISO moy.", format="%.2f"),
-            "mean_risk_score": st.column_config.NumberColumn("Risk Score moy.", format="%.2f"),
-            "n_crit_high": st.column_config.NumberColumn("CRITIQUE/ELEVE", format="%d"),
+            "share_pct": "Part (%)",
+            "median_amount_mad": "Médiane (MAD)",
+            "mean_iso_score": "ISO moy.",
+            "mean_risk_score": "Risk Score moy.",
+            "n_crit_high": st.column_config.NumberColumn("CRITIQUE/ÉLEVÉ", format="%d"),
         },
         **_stretch_kwargs(st.dataframe),
     )
@@ -584,7 +652,9 @@ def _render_clusters_tab(filtered_df: pd.DataFrame) -> None:
     col1, col2 = st.columns(2)
     with col1:
         st.subheader("Comparaison ISO vs Risk Score par cluster")
-        melted = cluster_df.assign(cluster_label="C" + cluster_df["cluster_id"].astype(str)).melt(
+        melted = cluster_df.assign(
+            cluster_label="C" + cluster_df["cluster_id"].astype(str)
+        ).melt(
             id_vars=["cluster_label"],
             value_vars=["mean_iso_score", "mean_risk_score"],
             var_name="indicateur",
@@ -609,7 +679,7 @@ def _render_clusters_tab(filtered_df: pd.DataFrame) -> None:
         st.plotly_chart(fig_cl, **_stretch_kwargs(st.plotly_chart))
 
     with col2:
-        st.subheader("Alertes mensuelles (`CRITIQUE` + `ELEVE`)")
+        st.subheader("Alertes mensuelles (CRITIQUE + ÉLEVÉ)")
         monthly_df = (
             filtered_df.assign(
                 is_crit_high=filtered_df["risk_level"]
@@ -630,15 +700,15 @@ def _render_clusters_tab(filtered_df: pd.DataFrame) -> None:
             y="crit_high_entries",
             hover_data={"total_entries": True, "mean_risk": ":.2f"},
             labels={
-                "Fiscal_Period": "Periode fiscale",
-                "crit_high_entries": "Ecritures CRITIQUE/ELEVE",
+                "Fiscal_Period": "Période fiscale",
+                "crit_high_entries": "Écritures CRITIQUE/ÉLEVÉ",
             },
             color_discrete_sequence=["#DC2626"],
         )
         fig_m.update_layout(height=360)
         st.plotly_chart(fig_m, **_stretch_kwargs(st.plotly_chart))
 
-    st.subheader("Activite et profil de risque par utilisateur (`User_ID`)")
+    st.subheader("Activité et profil de risque par utilisateur (User_ID)")
     user_df = (
         filtered_df.assign(
             is_crit_high=filtered_df["risk_level"]
@@ -653,17 +723,36 @@ def _render_clusters_tab(filtered_df: pd.DataFrame) -> None:
             total_amount_mad=("total_amount", "sum"),
         )
         .sort_values(["n_crit_high", "mean_risk"], ascending=[False, False])
+        .reset_index(drop=True)
     )
-    user_df["pct_crit_high"] = (user_df["n_crit_high"] / user_df["n_entries"] * 100.0).round(2)
+    user_df["pct_crit_high"] = (
+        user_df["n_crit_high"] / user_df["n_entries"] * 100.0
+    ).round(2)
+
+    user_cols = [
+        "User_ID",
+        "n_entries",
+        "n_crit_high",
+        "pct_crit_high",
+        "mean_risk",
+        "total_amount_mad",
+    ]
+    styled_users = user_df[user_cols].style.format(
+        {
+            "pct_crit_high": "{:.2f}",
+            "mean_risk": "{:.2f}",
+            "total_amount_mad": _format_space_float,
+        }
+    )
     st.dataframe(
-        user_df,
+        styled_users,
         hide_index=True,
         column_config={
-            "n_entries": st.column_config.NumberColumn("Ecritures", format="%d"),
-            "n_crit_high": st.column_config.NumberColumn("CRITIQUE/ELEVE", format="%d"),
-            "pct_crit_high": st.column_config.NumberColumn("% Prioritaires", format="%.2f"),
-            "mean_risk": st.column_config.NumberColumn("Risk Score moy.", format="%.2f"),
-            "total_amount_mad": st.column_config.NumberColumn("Volume (MAD)", format="%.2f"),
+            "n_entries": st.column_config.NumberColumn("Écritures", format="%d"),
+            "n_crit_high": st.column_config.NumberColumn("CRITIQUE/ÉLEVÉ", format="%d"),
+            "pct_crit_high": "% Prioritaires",
+            "mean_risk": "Risk Score moy.",
+            "total_amount_mad": "Volume (MAD)",
         },
         **_stretch_kwargs(st.dataframe),
     )
@@ -671,27 +760,36 @@ def _render_clusters_tab(filtered_df: pd.DataFrame) -> None:
 
 def _render_governance_tab() -> None:
     """Onglet 4 : Gouvernance, formule, limites et figures hors ligne."""
-    st.subheader("Gouvernance methodologique & garde-fous")
+    st.subheader("Gouvernance méthodologique & garde-fous")
     st.markdown(
         f"""
         * **Formule du score hybride :** `risk_score = min(100, {ML_WEIGHT:.2f} × iso_anomaly_score + min({MAX_RULE_POINTS:.0f}, somme_regles))`
-        * **Niveaux de priorite :** `CRITIQUE >= {CRITICAL_THRESHOLD:.0f}` | `ELEVE >= {HIGH_THRESHOLD:.0f}` | `MODERE >= {MODERATE_THRESHOLD:.0f}` | `FAIBLE < {MODERATE_THRESHOLD:.0f}`
-        * **Isolation stricte anti-Data Leakage :** ce tableau de bord lit uniquement `audit_risk_scores.csv` et `journal_entries_clean.csv`. Le fichier `synthetic_eval_labels.csv` n'est jamais charge ici.
-        * **Seuil de caisse pedagogique :** `CASH_POLICY_THRESHOLD_MAD = {CASH_POLICY_THRESHOLD_MAD:,.0f} MAD` (parametre interne configurable, non une prescription legale ou fiscale figee).
-        * **Exemption documentee `PAIE` :** la centralisation mensuelle de la paie est exemptee uniquement des regles de rarete/montant relatif (`HIGH_AMOUNT_OUTLIER`, `RARE_ACCOUNT_PATTERN`) ; les controles forts (week-end, hors horaires, extourne manuelle, delai > 30 j) restent actifs.
-        * **Limites honnetes :** donnees 100% synthetiques, mode batch retrospectif sur un exercice clos, et risque de *Synthetic Rule-Learning Bias* dans l'evaluation hors ligne.
+        * **Niveaux de priorité :** `CRITIQUE >= {CRITICAL_THRESHOLD:.0f}` | `ÉLEVÉ >= {HIGH_THRESHOLD:.0f}` | `MODÉRÉ >= {MODERATE_THRESHOLD:.0f}` | `FAIBLE < {MODERATE_THRESHOLD:.0f}`
+        * **Isolation stricte anti-Data Leakage :** ce tableau de bord lit uniquement `audit_risk_scores.csv` et `journal_entries_clean.csv`. Le fichier de labels d'évaluation séparés n'est jamais chargé ici.
+        * **Seuil de caisse pédagogique :** `CASH_POLICY_THRESHOLD_MAD = {_format_space_float(CASH_POLICY_THRESHOLD_MAD)[:-3]} MAD` (paramètre interne configurable, non une prescription légale ou fiscale figée).
+        * **Exemption documentée `PAIE` :** la centralisation mensuelle de la paie est exemptée uniquement des règles de rareté/montant relatif (`HIGH_AMOUNT_OUTLIER`, `RARE_ACCOUNT_PATTERN`) ; les contrôles forts (week-end, hors horaires, extourne manuelle, délai > 30 j) restent actifs.
+        * **Limites honnêtes :** données 100% synthétiques, mode batch rétrospectif sur un exercice clos, et risque de *Synthetic Rule-Learning Bias* dans l'évaluation hors ligne.
         """
     )
 
-    with st.expander("Figures d'evaluation hors ligne (generees par src/evaluation.py)"):
+    with st.expander("Figures d'évaluation hors ligne (générées par src/evaluation.py)"):
         st.caption(
-            "Section informative en lecture seule : les metriques representent la sensibilite "
-            "sur des scenarios synthetiques injectes, pas une performance sur fraude reelle."
+            "Section informative en lecture seule : les métriques représentent la sensibilité "
+            "sur des scénarios synthétiques injectés, pas une performance sur fraude réelle."
         )
         figure_specs = (
-            ("01_risk_score_distribution.png", "Distribution du Risk Score (NORMAL vs Scenarios injectes)"),
-            ("02_scenario_recall_comparison.png", "Taux de capture par scenario synthetique"),
-            ("03_ranking_curves_and_cm.png", "Courbes Precision-Recall et matrice de confusion"),
+            (
+                "01_risk_score_distribution.png",
+                "Distribution du Risk Score (NORMAL vs Scénarios injectés)",
+            ),
+            (
+                "02_scenario_recall_comparison.png",
+                "Taux de capture par scénario synthétique",
+            ),
+            (
+                "03_ranking_curves_and_cm.png",
+                "Courbes Precision-Recall et matrice de confusion",
+            ),
         )
         found_any = False
         for filename, caption in figure_specs:
@@ -701,16 +799,16 @@ def _render_governance_tab() -> None:
                 st.image(str(fig_path), caption=caption, **_stretch_kwargs(st.image))
         if not found_any:
             st.info(
-                "Aucune figure trouvee dans `reports/figures/`. Executez `python -m src.evaluation` pour les generer."
+                "Aucune figure trouvée dans `reports/figures/`. Exécutez `python -m src.evaluation` pour les générer."
             )
 
     st.markdown(
         """
-        **Rapports Markdown disponibles dans le depot :**
-        * `reports/data_audit_report.md` — Audit qualite et equilibre partie double
-        * `reports/anomaly_detection_summary.md` — Resultats `Isolation Forest` et `K-Means`
-        * `reports/audit_priority_queue.md` — Synthese de la file de priorisation
-        * `reports/evaluation_report.md` — Evaluation hors ligne separee
+        **Rapports Markdown disponibles dans le dépôt :**
+        * `reports/data_audit_report.md` — Audit qualité et équilibre partie double
+        * `reports/anomaly_detection_summary.md` — Résultats `Isolation Forest` et `K-Means`
+        * `reports/audit_priority_queue.md` — Synthèse de la file de priorisation
+        * `reports/evaluation_report.md` — Évaluation hors ligne séparée
         """
     )
 
@@ -723,8 +821,8 @@ def main() -> None:
     )
     st.title("Intelligent-Audit-Analytics — Poste de revue d'audit interne")
     st.caption(
-        "Priorisation explicable des ecritures comptables PCGM / CGNC "
-        "(Isolation Forest + K-Means + Regles de controle interne)"
+        "Priorisation explicable des écritures comptables PCGM / CGNC "
+        "(Isolation Forest + K-Means + Règles de contrôle interne)"
     )
 
     if not SCORED_ENTRIES_FILE.exists() or not CLEAN_JOURNAL_FILE.exists():
@@ -738,13 +836,13 @@ def main() -> None:
     _render_kpis(filtered_df, total_entries=len(scored_df))
 
     if filtered_df.empty:
-        st.warning("Aucune ecriture ne correspond aux filtres selectionnes.")
+        st.warning("Aucune écriture ne correspond aux filtres sélectionnés.")
         return
 
     tab_queue, tab_analytics, tab_clusters, tab_gov = st.tabs(
         [
             "File de priorisation",
-            "Analyse & Complementarite ML",
+            "Analyse & Complémentarité ML",
             "Clusters & Comportement",
             "Gouvernance & Rapports",
         ]

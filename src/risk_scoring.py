@@ -180,8 +180,62 @@ def _assign_risk_level(score: float) -> str:
     return "FAIBLE"
 
 
+def _validate_anomaly_input(anomaly_df: pd.DataFrame) -> None:
+    """Valide strictement les colonnes utilisees avant le calcul du scoring."""
+    if anomaly_df.empty:
+        raise ValueError("Le DataFrame des anomalies est vide.")
+
+    required_text_columns = (
+        "Journal_Code",
+        "Account_Pair_Signature",
+        "Posting_Date",
+        "Entry_Time",
+        "User_ID",
+    )
+    required_numeric_columns = (
+        "total_amount",
+        "direct_charge_to_bank",
+        "is_weekend",
+        "has_cash_5161_credit",
+        "posting_lag_days",
+        "reversal_flag",
+        "is_manual",
+        "is_round_1000",
+        "is_off_hours",
+        "is_month_end",
+        "amount_zscore_journal",
+        "account_pair_freq",
+        "user_entry_freq",
+        "iso_anomaly_score",
+    )
+
+    missing_text = [col for col in required_text_columns if col not in anomaly_df.columns]
+    missing_numeric = [col for col in required_numeric_columns if col not in anomaly_df.columns]
+    missing = sorted(set(missing_text + missing_numeric))
+    if missing:
+        raise ValueError(f"Colonnes requises manquantes : {missing}")
+
+    for col in required_numeric_columns:
+        try:
+            converted = pd.to_numeric(anomaly_df[col], errors="raise")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Valeur non numerique dans la colonne {col}.") from exc
+
+        values = converted.to_numpy(dtype="float64")
+        if not np.isfinite(values).all():
+            raise ValueError(f"NaN ou Inf detecte dans la colonne {col}.")
+
+        if col == "iso_anomaly_score" and (
+            values.min() < 0.0 or values.max() > 100.0
+        ):
+            raise ValueError(
+                "iso_anomaly_score doit etre compris entre 0.0 et 100.0."
+            )
+
+
 def compute_risk_scores(anomaly_df: pd.DataFrame) -> tuple[pd.DataFrame, float]:
     """Calcule le score hybride, les reason codes et le rang de priorite."""
+    _validate_anomaly_input(anomaly_df)
     df = anomaly_df.copy()
     round_high_threshold = float(df["total_amount"].quantile(ROUND_AMOUNT_QUANTILE))
 
