@@ -225,6 +225,14 @@ def _validate_anomaly_input(anomaly_df: pd.DataFrame) -> None:
         if not np.isfinite(values).all():
             raise ValueError(f"NaN ou Inf detecte dans la colonne {col}.")
 
+        if col == "total_amount" and values.min() < 0.0:
+            raise ValueError("total_amount doit etre >= 0.")
+
+        if col in ("account_pair_freq", "user_entry_freq") and (
+            values.min() < 0.0 or values.max() > 1.0
+        ):
+            raise ValueError(f"{col} doit etre compris entre 0.0 et 1.0.")
+
         if col == "iso_anomaly_score" and (
             values.min() < 0.0 or values.max() > 100.0
         ):

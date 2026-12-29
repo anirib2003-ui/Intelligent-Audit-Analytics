@@ -49,7 +49,7 @@ Intelligent-Audit-Analytics/
 │   ├── evaluation.py         # SEUL module autorisé à lire les labels d'évaluation
 │   └── app_dashboard.py      # Tableau de bord interactif Streamlit (sans labels)
 ├── tests/
-│   └── test_pipeline.py      # 6 tests pytest (intégrité, formule, anti-leakage AST incl. dashboard)
+│   └── test_pipeline.py      # 9 tests pytest (intégrité, formule, anti-leakage AST incl. dashboard)
 ├── requirements.txt
 ├── requirements-lock.txt
 └── README.md

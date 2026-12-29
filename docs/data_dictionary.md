@@ -1,6 +1,6 @@
 # Dictionnaire de données — Intelligent-Audit-Analytics
 
-> **Statut :** Prototype analytique en cours de construction (données synthétiques prévues à l'étape suivante).  
+> **Statut :** Jeu synthétique complet et audité : 1 500 écritures, 4 053 lignes, 15 comptes PCGM, 6 journaux, écart partie double 0.0000 MAD.  
 > **Référentiel comptable :** Plan Comptable Général Marocain (PCGM / CGNC).
 
 ## 1. Fichier principal : `data/raw/journal_entries_raw.csv`

@@ -45,6 +45,7 @@ from src.risk_scoring import (
 FORBIDDEN_LABEL_COLUMNS: frozenset[str] = frozenset(
     {"Scenario_Label", "Is_Injected_Flag"}
 )
+CSV_FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r", "\n")
 # Valeurs techniques exactes présentes dans audit_risk_scores.csv
 LEVEL_ORDER: list[str] = ["CRITIQUE", "ELEVE", "MODERE", "FAIBLE"]
 LEVEL_COLORS: dict[str, str] = {
@@ -118,8 +119,8 @@ def _sanitize_csv_value(value: Any) -> Any:
         return value
     if not isinstance(value, str):
         return value
-    stripped = value.lstrip(" \t\r")
-    if stripped.startswith(("=", "+", "-", "@", "\t", "\r")):
+    stripped = value.lstrip()
+    if stripped.startswith(CSV_FORMULA_PREFIXES):
         return "'" + value
     return value
 
